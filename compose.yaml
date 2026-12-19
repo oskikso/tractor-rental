@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tractor_rental
+      POSTGRES_USER: tractor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run auth:setup first}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tractor -d tractor_rental"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+  auth-api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://tractor:${POSTGRES_PASSWORD}@db:5432/tractor_rental
+      NODE_ENV: ${NODE_ENV:-development}
+      PORT: 4000
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  postgres_data:
+
