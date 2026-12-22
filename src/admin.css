@@ -1,0 +1,38 @@
+﻿.desk{max-width:1040px;margin:auto;padding:0 24px 60px;min-height:100vh;color:#f5f6f7}
+.desk header{padding:18px 0;border-bottom:1px solid #394147}
+.desk header a,.desk button,.desk-tabs,.desk-machines,.desk-dates,.desk-row,.desk-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.desk-row{justify-content:space-between}
+.desk h1{font-size:clamp(24px,4vw,36px);letter-spacing:-.04em}
+.desk fieldset{margin:0;padding:0;border:0;min-width:0}
+.desk p{color:#bec8ce;font-size:14px;line-height:1.55}
+.desk [role=status]{color:#ffb657;min-height:20px;margin:9px 0}
+.desk button,.desk input,.desk select{background:#242d34;border:1px solid #414f5a;color:inherit;padding:12px 15px;border-radius:10px;min-height:44px;font-size:14px;max-width:100%;color-scheme:dark}
+.desk button{justify-content:center;cursor:pointer;font-weight:700}
+.desk button:hover:not(:disabled){border-color:#ff9700}
+.desk button[aria-pressed=true],.desk .primary{color:#181511;background:#ff980f;border-color:#ff980f}
+.desk button:disabled{opacity:.55;cursor:default}
+.desk label{display:grid;gap:6px;color:#d4dde2;font-size:13px}
+.desk a,.desk-login svg{color:#ffa32c;font-weight:700}
+.desk-card{padding:24px;border:1px solid #36424a;background:#192025;border-radius:18px;margin-bottom:12px}
+.desk-login{max-width:420px;margin:12vh auto}
+.desk-login h1{font-size:25px}
+.desk-login button,.desk-order button,.desk-order select{width:100%}
+.desk-machines{margin-bottom:20px}
+.desk-machines button{flex:1}
+.desk-hours{display:grid;grid-template-columns:repeat(8,1fr);gap:8px;margin:20px 0}
+.desk-hours button{display:grid;gap:4px;padding:12px 0;font-size:17px;font-variant-numeric:tabular-nums}
+.desk-hours small{font-weight:500;font-size:11px}
+.desk-hours button:disabled[aria-pressed=true]{background:#214743;border-color:#377f77;color:#aeffed;opacity:1}
+.desk-order{display:grid;grid-template-columns:1fr 220px;gap:16px;overflow-wrap:anywhere}
+.desk-order button{margin-top:8px}
+.desk-filters{margin-bottom:15px}
+.desk-filters input{flex:1;min-width:220px}
+@media(max-width:760px){
+  .desk{padding:0 12px 40px}
+  .desk-card{padding:14px}
+  .desk-hours{grid-template-columns:repeat(4,1fr)}
+  .desk-order{grid-template-columns:1fr}
+  .desk button{font-size:13px;padding:10px}
+  .desk-tabs button{flex:1;gap:4px}
+  .desk header a{font-size:13px}
+}

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-const root = join(homedir(), '.tractor-rental-demo');
+const root = process.env.RENTAL_DEMO_DIR || join(homedir(), '.tractor-rental-demo');
 await mkdir(root, { recursive: true, mode: 0o700 });
 const file = join(root, 'keys.json');
 const names = ['PHONE_ENCRYPTION_KEY','PHONE_LOOKUP_KEY','OTP_HASH_KEY'];
@@ -42,3 +42,13 @@ export const pool = {
     finally { client.release(); }
   }
 };
+
+export const close = () => db.close();
+
+const passwordFile = join(root,'admin-password.txt');
+try {
+  await writeFile(passwordFile,randomBytes(18).toString('base64url'),{flag:'wx',mode:0o600});
+} catch(error) {
+  if (error.code !== 'EEXIST') throw error;
+}
+export const adminPassword = (await readFile(passwordFile,'utf8')).trim();

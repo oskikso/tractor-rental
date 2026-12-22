@@ -5,5 +5,9 @@ import './styles.css';
 
 const root = document.getElementById('root');
 const page = <React.StrictMode><App /></React.StrictMode>;
-if (root.hasChildNodes()) hydrateRoot(root, page);
+if (/^\/admin\/?$/.test(location.pathname)) {
+  document.title = 'Диспетчерская · Нягань';
+  root.replaceChildren();
+  import('./Admin.jsx').then(({default:Admin})=>createRoot(root).render(<Admin />));
+} else if (root.hasChildNodes()) hydrateRoot(root, page);
 else createRoot(root).render(page);

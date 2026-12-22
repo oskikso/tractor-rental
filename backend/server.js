@@ -1,6 +1,7 @@
+import { calendar, checkHours } from './calendar.js';
 import express from 'express';
 import helmet from 'helmet';
-import { rateLimit } from 'express-rate-limit';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import pg from 'pg';
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -20,12 +21,13 @@ const app = express();
 const port = Number(process.env.PORT || 4000);
 const sessionTtlSeconds = 60 * 60 * 24 * 7;
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', !local && process.env.TRUST_PROXY === '1' ? 1 : false);
 app.use((_req,res,next)=>{res.set('Cache-Control','no-store'); next();});
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: '8kb' }));
-const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'СлиС€ком много попыток. ПопробуР№те позже.' } });
-const registerLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'ПревыС€ен лимит отправки кодов. ПопробуР№те позже.' } });
+const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 12, standardHeaders: 'draft-8', legacyHeaders: false, message: { error: 'Слишком много попыток. Попробуйте позже.' } });
+const verifyLimiter = rateLimit({windowMs: 900000,limit:30,message:{error:'Слишком много попыток.'}});
+const registerLimiter = rateLimit({windowMs: 3600000,limit:30,message:{error:'Слишком много запросов.'}});
 
 function normalizePhone(value) {
   const digits = String(value || '').replace(/\D/g, '');
@@ -86,45 +88,6 @@ async function sendSms(phone, code) {
   if (result.status !== 'OK' || !Object.keys(result.sms||{}).length || Object.values(result.sms||{}).some(item=>item.status !== 'OK')) throw new Error('SMS provider rejected the message');
 }
 app.get('/api/health', (_req,res)=>res.json({ok:true,demo:local}));
-app.post('/api/auth/register/start', registerLimiter, async (req,res,next)=>{
-  try {
-    const phone=normalizePhone(req.body?.phone), password=String(req.body?.password||'');
-    if (!phone) return res.status(400).json({error:'Введите корректный номер телефона.'});
-    if (password.length<10 || Buffer.byteLength(password)>128) return res.status(400).json({error:'Пароль должен содержать не менее 10 символов.'});
-    const index=phoneIndex(phone);
-    const exists=await pool.query('SELECT 1 FROM users WHERE phone_lookup=$1',[index]);
-    if (exists.rowCount) return res.status(409).json({error:'Этот номер уже зарегистрирован. Войдите в аккаунт.'});
-    const previous=await pool.query('SELECT last_sent_at FROM pending_registrations WHERE phone_lookup=$1',[index]);
-    if (previous.rowCount && Date.now()-new Date(previous.rows[0].last_sent_at).getTime()<60_000) return res.status(429).json({error:'Запросить новый код можно через минуту.'});
-    const code=String(randomInt(100000,1000000));
-    const ciphertext=encryptPhone(phone), passwordHash=await hashPassword(password);
-    if (!local) await sendSms(phone,code);
-    await pool.query(`INSERT INTO pending_registrations(phone_lookup,phone_ciphertext,password_hash,code_hash,expires_at,last_sent_at,attempts) VALUES($1,$2,$3,$4,NOW()+INTERVAL '10 minutes',NOW(),0) ON CONFLICT(phone_lookup) DO UPDATE SET phone_ciphertext=EXCLUDED.phone_ciphertext,password_hash=EXCLUDED.password_hash,code_hash=EXCLUDED.code_hash,expires_at=EXCLUDED.expires_at,last_sent_at=NOW(),attempts=0`,[index,ciphertext,passwordHash,hashCode(code)]);
-    if (local) return res.json({demoCode:code});
-    res.json({message:'Код отправлен. Введите его, чтобы подтвердить номер.'});
-  } catch(error) { if (error.message==='SMS provider is not configured') return res.status(503).json({error:'Отправка SMS ещё не настроена.'}); next(error); }
-});
-app.post('/api/auth/register/verify', authLimiter, async (req,res,next)=>{
-  const client=await pool.connect();
-  try {
-    const phone=normalizePhone(req.body?.phone), code=String(req.body?.code||'').replace(/\D/g,'');
-    if(!phone || !/^\d{6}$/.test(code)) return res.status(400).json({error:'Проверьте номер телефона и код.'});
-    const index=phoneIndex(phone);
-    await client.query('BEGIN');
-    const pending=await client.query('SELECT * FROM pending_registrations WHERE phone_lookup=$1 FOR UPDATE',[index]);
-    if(!pending.rowCount) { await client.query('ROLLBACK'); return res.status(400).json({error:'Код не найден. Запросите новый.'}); }
-    const row=pending.rows[0];
-    if(new Date(row.expires_at)<new Date() || row.attempts>=5) { await client.query('DELETE FROM pending_registrations WHERE phone_lookup=$1',[index]); await client.query('COMMIT'); return res.status(400).json({error:'Код истёк. Запросите новый.'}); }
-    if(!equalHex(row.code_hash,hashCode(code))) { await client.query('UPDATE pending_registrations SET attempts=attempts+1 WHERE phone_lookup=$1',[index]); await client.query('COMMIT'); return res.status(400).json({error:'Неверный код подтверждения.'}); }
-    const user=await client.query('INSERT INTO users(phone_ciphertext,phone_lookup,password_hash) VALUES($1,$2,$3) ON CONFLICT(phone_lookup) DO NOTHING RETURNING id',[row.phone_ciphertext,index,row.password_hash]);
-    await client.query('DELETE FROM pending_registrations WHERE phone_lookup=$1',[index]);
-    if(user.rowCount) await createSession(user.rows[0].id,res,client);
-    await client.query('COMMIT');
-    if(!user.rowCount) return res.status(409).json({error:'Этот номер уже зарегистрирован. Войдите в аккаунт.'});
-    res.json({authenticated:true});
-  } catch(error) { await client.query('ROLLBACK').catch(()=>{}); next(error); }
-  finally { client.release(); }
-});
 app.post('/api/auth/login', authLimiter, async (req,res,next)=>{
   try {
     const phone=normalizePhone(req.body?.phone), password=String(req.body?.password||'');
@@ -152,31 +115,192 @@ async function requireSession(req,res,next){
     const token=getCookie(req,'auth_session');
     if(!token) return res.status(401).json({error:'Войдите в аккаунт, чтобы отправить заявку.'});
     const tokenHash=createHash('sha256').update(token).digest('hex');
-    const result=await pool.query('SELECT u.id FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()',[tokenHash]);
+    const result=await pool.query('SELECT u.id,u.phone_lookup FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()',[tokenHash]);
     if(!result.rowCount) return res.status(401).json({error:'Сессия истекла. Войдите снова.'});
-    req.auth={userId:result.rows[0].id};next();
+    req.auth=result.rows[0];next();
   }catch(error){next(error)}
 }
-app.post('/api/requests', authLimiter, requireSession, async (req,res,next)=>{
-  try{
-    const service=String(req.body?.service||'');
-    const desiredDate=req.body?.date ? String(req.body.date) : null;
-    const comment=String(req.body?.comment||'').trim();
-    if(!allowedServices.has(service)) return res.status(400).json({error:'Выберите услугу из списка.'});
-    if(desiredDate && (!/^\d{4}-\d{2}-\d{2}$/.test(desiredDate) || Number.isNaN(Date.parse(`${desiredDate}T00:00:00Z`)))) return res.status(400).json({error:'Укажите корректную дату.'});
-    if(comment.length>2000) return res.status(400).json({error:'Комментарий должен быть не длиннее 2000 символов.'});
-    const saved=await pool.query('INSERT INTO service_requests(user_id,service,desired_date,comment) VALUES($1,$2,$3,$4) RETURNING id',[req.auth.userId,service,desiredDate,comment]);
-    res.status(201).json({saved:true,requestId:saved.rows[0].id});
-  }catch(error){next(error)}
-});app.post('/api/auth/logout', async (req,res,next)=>{
+const dailyLimit = Number(process.env.SMS_DAILY_LIMIT || 100);
+if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 0) throw new Error('Invalid SMS_DAILY_LIMIT');
+const reject = (status, message) => { throw Object.assign(new Error(message), { publicStatus: status }); };
+
+async function transaction(work) {
+  const db = await pool.connect();
+  try {
+    await db.query('BEGIN');
+    // Serialize quota reservations and request checks across API processes.
+    await db.query('LOCK TABLE sms_log IN SHARE ROW EXCLUSIVE MODE');
+    const result = await work(db);
+    await db.query('COMMIT');
+    return result;
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  } finally { db.release(); }
+}
+
+function details(body) {
+  const { service, address, date, time, comment = '' } = body;
+  if (!allowedServices.has(service)) reject(400,'Выберите услугу из списка.');
+  if (typeof address !== 'string' || address.trim().length < 5 || address.length > 250 ||
+      typeof comment !== 'string' || comment.length > 2000 || /\0/.test(address + comment))
+    reject(400,'Проверьте адрес и комментарий.');
+  const when = new Date(date + 'T' + time + ':00Z');
+  if (typeof date !== 'string' || typeof time !== 'string' || !Number.isFinite(+when) ||
+      when.toISOString().slice(0,16) !== date + 'T' + time || +when <= Date.now() + 5*3600000)
+    reject(400,'Выберите будущую дату и время по Нягани.');
+  if (!Number.isInteger(Number(body.duration)) || Number(body.duration)<1 || Number(body.duration)>24)
+    reject(400,'Выберите продолжительность работы.');
+  return [service, address.trim(), date, time, comment.trim(), Number(body.duration)];
+}
+
+async function checkPhone(db, index, order) {
+  const blocked = await db.query('SELECT 1 FROM blocked_phones WHERE phone_lookup=$1',[index]);
+  if (blocked.rowCount) reject(403,'Обратитесь к менеджеру.');
+  if (!order) return;
+  const active = await db.query(`SELECT service,desired_date::text AS day FROM service_requests
+    WHERE phone_lookup=$1 AND status IN ('new','processing')`,[index]);
+  if (active.rowCount >= 2) reject(429,'У вас уже две заявки на рассмотрении.');
+  if (active.rows.some(row => row.service === order[0] && row.day === order[2]))
+    reject(409,'Заявка на эту услугу и дату уже на рассмотрении.');
+}
+
+async function save(db, index, order, userId, encrypted) {
+  await checkPhone(db,index,order);
+  const result = await db.query(`INSERT INTO service_requests
+    (phone_lookup,user_id,phone_ciphertext,service,address,desired_date,desired_time,comment,duration)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,[index,userId,encrypted,...order]);
+  await checkHours(db,order,result.rows[0].id);
+  return {saved:true, requestId:result.rows[0].id};
+}
+
+async function notify(message) {
+  const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } = process.env;
+  if (local || !TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
+  try {
+    const response = await fetch('https://api.telegram.org/bot'+TELEGRAM_BOT_TOKEN+'/sendMessage',{
+      method:'POST',body:new URLSearchParams({chat_id:TELEGRAM_CHAT_ID,text:message}),signal:AbortSignal.timeout(5000)
+    });
+    if (!response.ok) throw new Error();
+  } catch { console.warn('Telegram notification failed'); }
+}
+
+app.get('/api/captcha', (_req,res)=>res.json({demo:local,sitekey:local ? null : process.env.SMARTCAPTCHA_SITE_KEY}));
+async function captcha(req) {
+  if (local) return;
+  const secret = process.env.SMARTCAPTCHA_SECRET;
+  if (!secret || !process.env.SMARTCAPTCHA_SITE_KEY || !process.env.SMS_RU_API_ID)
+    reject(503,'Проверка телефона ещё не настроена.');
+  if (!req.body.captcha) reject(400,'Пройдите проверку от спама.');
+  const response = await fetch('https://smartcaptcha.cloud.yandex.ru/validate',{
+    method:'POST',body:new URLSearchParams({secret,token:req.body.captcha,ip:req.ip}),signal:AbortSignal.timeout(5000)
+  });
+  const result = await response.json();
+  if (!response.ok || result.status !== 'ok' || !result.host || result.host !== process.env.SMARTCAPTCHA_HOST)
+    reject(400,'Повторите проверку от спама.');
+}
+
+async function reserve(db,index,ip,order) {
+  await checkPhone(db,index,order);
+  if (order) await checkHours(db,order);
+  await db.query("DELETE FROM sms_log WHERE sent_at <= NOW()-INTERVAL '24 hours'");
+  await db.query('DELETE FROM phone_codes WHERE expires_at <= NOW()');
+  const {rows:[counts]} = await db.query(`SELECT count(*) AS total,
+    count(*) FILTER(WHERE phone_lookup=$1) AS daily,
+    count(*) FILTER(WHERE phone_lookup=$1 AND sent_at>NOW()-INTERVAL '1 hour') AS hourly,
+    count(*) FILTER(WHERE phone_lookup=$1 AND sent_at>NOW()-INTERVAL '60 seconds') AS recent,
+    count(*) FILTER(WHERE ip_hash=$2 AND sent_at>NOW()-INTERVAL '1 hour') AS network FROM sms_log`,[index,ip]);
+  if (+counts.recent) reject(429,'Запросить новый код можно через минуту.');
+  if (+counts.daily>=5 || +counts.hourly>=3 || +counts.network>=5 || +counts.total>=dailyLimit)
+    reject(429,'Лимит отправки кодов исчерпан. Попробуйте позже.');
+  await db.query('INSERT INTO sms_log(phone_lookup,ip_hash) VALUES($1,$2)',[index,ip]);
+  return +counts.total+1;
+}
+
+for (const purpose of ['register','guest']) {
+  const guest = purpose === 'guest';
+  const base = guest ? '/api/requests/guest' : '/api/auth/register';
+  app.post(base+'/start', registerLimiter, async (req,res)=>{
+    const body = req.body || {};
+    const phone = normalizePhone(body.phone);
+    if (!phone || body.website) reject(400,'Проверьте данные формы.');
+    const order = guest ? details(body) : null;
+    const index = phoneIndex(phone);
+    if (!guest && (typeof body.password !== 'string' || body.password.length<10 || Buffer.byteLength(body.password)>128))
+      reject(400,'Проверьте длину пароля.');
+    await captcha(req);
+    const code = String(randomInt(100000,1000000));
+    const binding = guest ? hashCode(JSON.stringify(order)) : await hashPassword(body.password);
+    const total = await transaction(async db=>{
+      if (!guest && (await db.query('SELECT 1 FROM users WHERE phone_lookup=$1',[index])).rowCount)
+        reject(409,'Номер уже зарегистрирован. Войдите в аккаунт.');
+      const count = await reserve(db,index,phoneIndex(ipKeyGenerator(req.ip)),order);
+      await db.query(`INSERT INTO phone_codes(phone_lookup,purpose,binding,code_hash,expires_at)
+        VALUES($1,$2,$3,$4,NOW()+INTERVAL '5 minutes') ON CONFLICT(phone_lookup) DO UPDATE SET
+        purpose=$2,binding=$3,code_hash=$4,expires_at=EXCLUDED.expires_at,attempts=0`,
+        [index,purpose,binding,hashCode(index+purpose+code)]);
+      return count;
+    });
+    if (total===dailyLimit) void notify('Достигнут суточный лимит SMS.');
+    if (!local) await sendSms(phone,code);
+    res.json(local ? {demoCode:code} : {sent:true});
+  });
+
+  app.post(base+'/verify', verifyLimiter, async (req,res)=>{
+    const body = req.body || {};
+    const phone = normalizePhone(body.phone);
+    if (!phone || body.website || !/^\d{6}$/.test(body.code)) reject(400,'Проверьте номер и код.');
+    const index = phoneIndex(phone);
+    const order = guest ? details(body) : null;
+    const result = await transaction(async db=>{
+      const {rows:[row]} = await db.query(`SELECT * FROM phone_codes WHERE phone_lookup=$1 AND purpose=$2
+        AND expires_at>NOW() AND attempts<5 FOR UPDATE`,[index,purpose]);
+      if (!row) reject(400,'Запросите новый код.');
+      if (!equalHex(row.code_hash,hashCode(index+purpose+body.code))) {
+        await db.query('UPDATE phone_codes SET attempts=attempts+1 WHERE phone_lookup=$1',[index]);
+        return null;
+      }
+      if (guest && row.binding!==hashCode(JSON.stringify(order))) reject(400,'Заявка изменилась. Получите новый код.');
+      await db.query('DELETE FROM phone_codes WHERE phone_lookup=$1',[index]);
+      if (guest) return save(db,index,order,null,encryptPhone(phone));
+      await checkPhone(db,index);
+      const user = await db.query('INSERT INTO users(phone_ciphertext,phone_lookup,password_hash) VALUES($1,$2,$3) RETURNING id',
+        [encryptPhone(phone),index,row.binding]);
+      await createSession(user.rows[0].id,res,db);
+      return {authenticated:true};
+    });
+    if (!result) reject(400,'Неверный код подтверждения.');
+    if (guest) void notify('Новая заявка №'+result.requestId);
+    res.status(guest ? 201 : 200).json(result);
+  });
+}
+
+app.post('/api/requests', authLimiter, requireSession, async (req,res)=>{
+  if (!req.body || req.body.website) reject(400,'Проверьте данные формы.');
+  const order = details(req.body);
+  const result = await transaction(db=>save(db,req.auth.phone_lookup,order,req.auth.id,null));
+  void notify('Новая заявка №'+result.requestId);
+  res.status(201).json(result);
+});
+app.post('/api/auth/logout', async (req,res,next)=>{
   try {
     const token=getCookie(req,'auth_session');
     if(token) await pool.query('DELETE FROM auth_sessions WHERE token_hash=$1',[createHash('sha256').update(token).digest('hex')]);
     clearSessionCookie(res); res.status(204).end();
   } catch(error) { next(error); }
 });
-app.use((error,_req,res,_next)=>{console.error('API error:',error.message);res.status(500).json({error:'Не удалось выполнить запрос. Попробуйте позже.'});});
+calendar(app,{pool,transaction,adminPassword:local ? demo.adminPassword : process.env.ADMIN_PASSWORD,getCookie,decryptPhone});
+app.use((error,_req,res,_next)=>{if(error.publicStatus) return res.status(error.publicStatus).json({error:error.message}); console.error('API error:',error.name);res.status(500).json({error:'Не удалось выполнить запрос. Попробуйте позже.'});});
+if (process.argv.includes('--manage')) {
+  const {manage} = await import('./manage.js');
+  try {
+    await manage(pool,decryptPhone,process.argv.slice(process.argv.indexOf('--manage')+1),transaction);
+  } finally {
+    if (local) await demo.close();
+    else await pool.end();
+  }
+} else {
 const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
 if(local) await demo.init(schema); else await pool.query(schema);
 app.listen(port,local ? '127.0.0.1' : '0.0.0.0',()=>console.log(`Auth API listening on ${port}`));
-
+}
