@@ -1,3 +1,4 @@
+import { formatPhone } from './phone.js';
 import React, { useEffect, useState } from 'react';
 import { ArrowRight, Check, Clock3, Handshake, HardHat, LogIn, Menu, Phone, Send, Truck, UserPlus, X } from 'lucide-react';
 
@@ -43,12 +44,46 @@ function Header({ onAuth, authenticated, onLogout }) {
   );
 }
 
+function PhoneInput({ value, onChange }) {
+  function update(event) {
+    const input = event.currentTarget;
+    const raw = input.value;
+    const end = input.selectionStart;
+    if (end < 2 && raw.endsWith(value.slice(2)) && value.length > 2 && raw.length < value.length) {
+      input.value = value;
+      input.setSelectionRange(2, 2);
+      return;
+    }
+    const formatted = formatPhone(raw);
+    let caret = formatPhone(raw.slice(0, end)).length;
+    // Keep the caret on the intended side when deleting a separator.
+    if (formatted === value && raw.length < value.length && value[end] === '-') {
+      caret = end + Number(event.nativeEvent.inputType === 'deleteContentForward');
+    }
+    input.value = formatted;
+    input.setSelectionRange(caret, caret);
+    onChange(formatted);
+  }
+
+  return <label>Номер телефона<input type="tel" name="phone" inputMode="tel"
+    autoComplete="tel" placeholder="+7-800-555-35-35" value={value}
+    onChange={update} required pattern="[+]7-[0-9]{3}-[0-9]{3}-[0-9]{2}-[0-9]{2}"
+    title="Введите полный номер в формате +7-800-555-35-35" /></label>;
+}
+
 function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
   const isRegister = mode === 'register';
   const [step, setStep] = useState('details');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
+  const [demoCode, setDemoCode] = useState('');
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!seconds) return;
+    const timer = setTimeout(() => setSeconds(seconds - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [seconds]);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -59,7 +94,7 @@ function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
     return () => window.removeEventListener('keydown', handleKey);
   }, [onClose]);
 
-  async function submit(event) {
+  async function submit(event, resend = false) {
     event.preventDefault();
     setError('');
     if (isRegister && step === 'details' && password !== repeat) {
@@ -68,11 +103,12 @@ function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
     }
     setBusy(true);
     try {
+      const starting = step === 'details' || resend;
       const endpoint = isRegister
-        ? (step === 'details' ? '/api/auth/register/start' : '/api/auth/register/verify')
+        ? (starting ? '/api/auth/register/start' : '/api/auth/register/verify')
         : '/api/auth/login';
       const payload = isRegister
-        ? (step === 'details' ? { phone, password } : { phone, code })
+        ? (starting ? { phone, password } : { phone, code })
         : { phone, password };
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -81,11 +117,15 @@ function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
         body: JSON.stringify(payload)
       });
       const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || 'Не удалось сохранить заявку.');
-      if (isRegister && step === 'details') {
+      if (!response.ok) throw new Error(result.error || 'Сервис входа недоступен. Попробуйте позже.');
+      if (isRegister && starting) {
+        setSeconds(60);
+        setCode('');
+        setDemoCode(result.demoCode || '');
         setStep('verify');
         return;
       }
+      if (!result.authenticated) throw new Error('Не удалось подтвердить вход.');
       onAuthenticated();
     } catch (requestError) {
       setError(requestError.message);
@@ -101,16 +141,16 @@ function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
         <span className="eyebrow">ЛИЧНЫЙ КАБИНЕТ</span>
         <h2 id="auth-title">{isRegister ? (step === 'verify' ? 'Подтверждение телефона' : 'Регистрация') : 'Вход'}</h2>
         <p>{isRegister
-          ? (step === 'verify' ? 'Введите код из SMS, отправленного на ваш номер.' : 'Создайте аккаунт и подтвердите номер телефона.')
+          ? (step === 'verify' ? (demoCode ? 'Тестовый режим. Код подтверждения — ' + demoCode : 'Введите код из SMS. Он действует 10 минут.') : 'Создайте аккаунт и подтвердите номер телефона.')
           : 'Введите номер телефона и пароль.'}</p>
         <form onSubmit={submit}>
           {step === 'verify'
             ? <>
                 <label>Номер телефона<input type="tel" name="phone" value={phone} readOnly /></label>
-                <label>Код из SMS<input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} placeholder="6 цифр" required /></label>
+                <label>Код подтверждения<input pattern="[0-9]{6}" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))} placeholder="6 цифр" required /></label>
               </>
             : <>
-                <label>Номер телефона<input type="tel" name="phone" autoComplete="tel" placeholder="+7 (___) ___-__-__" value={phone} onChange={event => setPhone(event.target.value)} required /></label>
+                <PhoneInput value={phone} onChange={setPhone} />
                 {isRegister
                   ? <>
                       <label>Придумайте пароль<input type="password" name="password" autoComplete="new-password" minLength="10" placeholder="Не менее 10 символов" value={password} onChange={event => setPassword(event.target.value)} required /></label>
@@ -123,6 +163,11 @@ function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
             {busy ? 'Подождите…' : isRegister ? (step === 'verify' ? 'Подтвердить номер' : 'Продолжить') : 'Войти'} <span>→</span>
           </button>
         </form>
+        {isRegister && step === 'verify' && <div className="auth-switch">
+          <button type="button" disabled={busy || seconds > 0} onClick={event => submit(event, true)}>
+            {seconds ? 'Повторить через ' + seconds + ' с' : 'Получить новый код'}
+          </button> · <button type="button" disabled={busy} onClick={() => { setError(''); setStep('details'); }}>Изменить номер</button>
+        </div>}
         {isRegister && step === 'details' && <div className="auth-switch">Уже есть аккаунт? <button type="button" onClick={() => onChangeMode('login')}>Войти</button></div>}
         {!isRegister && <div className="auth-switch">Нет аккаунта? <button type="button" onClick={() => onChangeMode('register')}>Регистрация</button></div>}
       </section>
@@ -135,8 +180,8 @@ function Hero() {
     <section className="hero" id="top">
       <div className="hero-photo" id="equipment" />
       <div className="hero-content">
-        <h1>Аренда спецтехники<br />для <em>ваших задач</em></h1>
-        <p>Уборка снега, земляные работы, вывоз мусора и доставка песка. Работаем по предварительной заявке.</p>
+        <h1>Аренда спецтехники<br />в <em>Нягани</em></h1>
+        <p>Трактор и КамАЗ с водителями. Убираем снег, выполняем земляные работы, доставляем песок и вывозим строительный мусор.</p>
         <div className="hero-actions"><a className="button button-orange" href="#contact">Оставить заявку <ArrowRight size={21} /></a></div>
       </div>
     </section>
@@ -151,7 +196,7 @@ function Advantages() {
 function ServiceCard({ type, title, image, children, price, extra, unit = ' / час' }) {
   return (
     <article className="service-card">
-      <img className="service-image" src={image} alt={title} />
+      <img loading="lazy" decoding="async" className="service-image" src={image} alt={title} />
       <div className="card-content">
         <div className="service-title"><h3>{title}</h3><span className="service-icon">{type === 'tractor' ? <Truck /> : type === 'kamaz' ? <Truck /> : <Handshake />}</span></div>
         <div className="service-details">{children}<aside className="price-box">{extra && <small>{extra}</small>}<strong>{price}</strong>{unit && <small className="unit">{unit}</small>}</aside></div>
@@ -183,14 +228,14 @@ function RequestBar() {
   return <section className="request-bar" id="contact"><span className="request-icon"><Check /></span><h2>Оставьте заявку прямо сейчас</h2><i /><p>Мы свяжемся с вами, уточним задачу и согласуем удобное время выполнения работ.</p><a className="button button-orange" href="#request-form">Оставить заявку <ArrowRight size={19} /></a></section>;
 }
 
-function RequestForm({ authenticated, onAuth }) {
+function RequestForm({ authenticated, onAuth, onExpired }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   async function submit(event) {
     event.preventDefault();
-      setMessage('Заявка сохранена в системе. Уведомления владельцу пока не подключены.');
+    setMessage('');
     setError('');
     setBusy(true);
     const form = event.currentTarget;
@@ -203,6 +248,7 @@ function RequestForm({ authenticated, onAuth }) {
         body: JSON.stringify({ service: data.get('service'), date: data.get('date') || null, comment: data.get('comment') || '' })
       });
       const result = await response.json().catch(() => ({}));
+      if (response.status === 401) onExpired();
       if (!response.ok) throw new Error(result.error || 'Не удалось сохранить заявку.');
       setMessage('Заявка сохранена в системе. Уведомления владельцу пока не подключены.');
       form.reset();
@@ -234,7 +280,7 @@ function RequestForm({ authenticated, onAuth }) {
 }
 
 function Footer() {
-  return <footer className="footer"><a className="brand" href="#top"><span className="brand-icon"><Truck size={32} /></span><span><b>ИП</b><small>АРЕНДА СПЕЦТЕХНИКИ</small></span></a><span>Работа по предварительной заявке</span></footer>;
+  return <footer className="footer"><a className="brand" href="#top"><span className="brand-icon"><Truck size={32} /></span><span><b>ИП</b><small>АРЕНДА СПЕЦТЕХНИКИ</small></span></a><span>Работаем только в пределах Нягани</span></footer>;
 }
 
 export default function App() {
@@ -242,13 +288,14 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState(false);
   useEffect(() => { fetch('/api/auth/me', { credentials: 'same-origin' }).then(response => setAuthenticated(response.ok)).catch(() => setAuthenticated(false)); }, []);
   async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
+    const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => null);
+    if (response?.status !== 204) return window.alert('Не удалось выйти. Попробуйте ещё раз.');
     setAuthenticated(false);
   }
   return <>
     <Header onAuth={setAuthMode} authenticated={authenticated} onLogout={logout} />
-    <main><Hero /><Advantages /><Services /><RequestBar /><RequestForm authenticated={authenticated} onAuth={setAuthMode} /></main>
+    <main><Hero /><Advantages /><Services /><RequestBar /><RequestForm onExpired={() => { setAuthenticated(false); setAuthMode('login'); }} authenticated={authenticated} onAuth={setAuthMode} /></main>
     <Footer />
-    {authMode && <AuthModal mode={authMode} onClose={() => setAuthMode(null)} onChangeMode={setAuthMode} onAuthenticated={() => { setAuthenticated(true); setAuthMode(null); }} />}
+    {authMode && <AuthModal key={authMode} mode={authMode} onClose={() => setAuthMode(null)} onChangeMode={setAuthMode} onAuthenticated={() => { setAuthenticated(true); setAuthMode(null); }} />}
   </>;
 }
