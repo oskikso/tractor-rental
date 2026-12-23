@@ -1,4 +1,4 @@
-﻿import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { rateLimit } from 'express-rate-limit';
 
 const machines = ['tractor','kamaz'];
@@ -29,13 +29,39 @@ export async function changeStatus(db,id,status) {
   const {rows:[r]} = await db.query(`SELECT service,desired_date::text AS day,desired_time::text AS time,
     duration,status FROM service_requests WHERE id=$1 FOR UPDATE`,[id]);
   if (!r) fail(404,'Заявка не найдена.');
+  if (status===r.status) return false;
+  if (status==='completed') {
+    // Slots start on the hour in Nyagan. Keep the started portion attached to the order.
+    const finished = new Date(Date.now());
+    const localTime = new Date(+finished + 5*3600000).toISOString().slice(0,-1);
+    const {rows}=await db.query(`UPDATE work_hours SET request_id=NULL
+      WHERE request_id=$1 AND day + hour * INTERVAL '1 hour' > $2::timestamp
+      RETURNING hour`,[id,localTime]);
+    // A joint booking has two equipment rows for each hour.
+    const count = new Set(rows.map(row=>row.hour)).size;
+    await db.query(`UPDATE service_requests SET status='completed',finished_at=$2,released_hours=$3
+      WHERE id=$1`,[id,finished.toISOString(),count]);
+    return true;
+  }
   if (released(status)) await db.query('UPDATE work_hours SET request_id=NULL WHERE request_id=$1',[id]);
   else if (r.duration && released(r.status))
     await checkHours(db,[r.service,null,r.day,r.time.slice(0,5),null,r.duration],id);
-  await db.query('UPDATE service_requests SET status=$2 WHERE id=$1',[id,status]);
+  await db.query('UPDATE service_requests SET status=$2,finished_at=NULL,released_hours=NULL WHERE id=$1',[id,status]);
+  return true;
 }
 
-export function calendar(app,{pool,transaction,adminPassword,getCookie,decryptPhone}) {
+export async function deleteRequest(db,id,expectedStatus) {
+  if (!/^\d{1,18}$/.test(id) || !statuses.includes(expectedStatus)) fail(400,'Проверьте заявку.');
+  const {rows:[row]} = await db.query('SELECT status FROM service_requests WHERE id=$1 FOR UPDATE',[id]);
+  if (!row) fail(404,'Заявка уже удалена.');
+  if (row.status!==expectedStatus) fail(409,'Статус изменился. Проверьте заявку перед удалением.');
+  await db.query(`INSERT INTO telegram_cleanup(bot_id,chat_id,message_id)
+    SELECT bot_id,chat_id,message_id FROM telegram_cards WHERE request_id=$1 ON CONFLICT DO NOTHING`,[id]);
+  // The foreign keys release all work hours and remove the message mappings.
+  await db.query('DELETE FROM service_requests WHERE id=$1',[id]);
+}
+
+export function calendar(app,{pool,transaction,adminPassword,getCookie,decryptPhone,bot}) {
   app.get('/api/availability',async (_req,res)=>{
     const current = now();
     const {rows} = await pool.query(`SELECT machine,day::text AS day,hour FROM work_hours
@@ -75,7 +101,7 @@ export function calendar(app,{pool,transaction,adminPassword,getCookie,decryptPh
     const {rows:hours} = await pool.query(`SELECT machine,day::text AS day,hour,request_id::text AS booking
       FROM work_hours WHERE day>=$1 ORDER BY day,hour`,[today]);
     const {rows} = await pool.query(`SELECT r.id::text AS id,r.status,r.service,r.desired_date::text AS day,
-      left(r.desired_time::text,5) AS time,r.duration,r.address,r.comment,b.phone_lookup IS NOT NULL AS blocked,
+      left(r.desired_time::text,5) AS time,r.duration,r.released_hours,to_char(r.finished_at AT TIME ZONE 'Asia/Yekaterinburg','DD.MM.YYYY HH24:MI') AS finished,r.address,r.comment,b.phone_lookup IS NOT NULL AS blocked,
       COALESCE(r.phone_ciphertext,u.phone_ciphertext) AS encrypted FROM service_requests r
       LEFT JOIN users u ON u.id=r.user_id LEFT JOIN blocked_phones b ON b.phone_lookup=r.phone_lookup
       ORDER BY r.id DESC`);
@@ -99,15 +125,22 @@ export function calendar(app,{pool,transaction,adminPassword,getCookie,decryptPh
     });
     res.json({ok:true});
   });
+  app.post('/api/admin/request/delete',async (req,res)=>{
+    const {id,status}=req.body;
+    await transaction(db=>deleteRequest(db,id,status));
+    if (bot) void bot.cleanup().catch(()=>console.warn('Telegram cleanup deferred'));
+    res.json({ok:true});
+  });
   app.post('/api/admin/request',async (req,res)=>{
     const {id,status,blocked} = req.body;
     if (!/^\d{1,18}$/.test(id)) fail(400,'Проверьте номер заявки.');
-    await transaction(async db=>{
+    const changed = await transaction(async db=>{
       if (typeof blocked!=='boolean') return changeStatus(db,id,status);
       await db.query(blocked
         ? 'INSERT INTO blocked_phones SELECT phone_lookup FROM service_requests WHERE id=$1 ON CONFLICT DO NOTHING'
         : 'DELETE FROM blocked_phones WHERE phone_lookup=(SELECT phone_lookup FROM service_requests WHERE id=$1)',[id]);
     });
+    if (changed && bot) void bot.sync(id).catch(()=>console.warn('Telegram status update failed'));
     res.json({ok:true});
   });
 }

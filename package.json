@@ -10,8 +10,9 @@
         "auth:setup": "node scripts/setup-auth.js",
         "auth:local": "node scripts/start-auth-local.js",
         "auth:up": "docker compose -f compose.yaml up --build -d",
+        "auth:telegram": "node --env-file=.env.telegram.local backend/server.js --local-demo --telegram",
         "auth:demo": "node backend/server.js --local-demo",
-        "test": "npm run build && node --test tests/site.test.js"
+        "test": "npm run build && node --test tests/site.test.js tests/telegram.test.js"
     },
     "dependencies": {
         "express": "^5.3.0",

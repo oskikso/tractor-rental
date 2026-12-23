@@ -1,0 +1,73 @@
+﻿.account{min-height:100vh;background:radial-gradient(ellipse at 20% 0%,#202a30,transparent 55%),#101417}
+.account header,.account-title,.order-tabs,.account-meta,.account-meta span,.account-back,.account button,.profile-number strong,.order-empty a{display:flex;align-items:center;gap:9px}
+.account header,.account-title{justify-content:space-between}
+.account header{background:#101417;padding:0 max(5%,(100% - 1120px)/2);height:74px;border-bottom:1px solid #313a41}
+.account-back,.account button{font-size:14px;color:#c7cfd5;font-weight:700}
+.account button{cursor:pointer;border:none;background:none;padding:0}
+.account button:hover,.account-back:hover{color:var(--orange)}
+.account main{width:min(90%,1120px);margin:auto;padding:48px 0}
+.account-title{margin-bottom:30px}
+.account-title h1{margin:0;font-size:clamp(26px,4vw,42px);letter-spacing:-.045em}
+.account-title a{height:46px;gap:8px;padding:0 20px}
+.account-layout{display:grid;grid-template-columns:300px minmax(0,1fr);align-items:start;gap:32px}
+.account aside,.account-order,.order-empty{border:1px solid #374249;border-radius:20px;background:#191f24;overflow:hidden}
+.account aside{text-align:center;padding-bottom:22px}
+.profile-cover{height:106px;background:linear-gradient(0deg,#191f24aa,transparent),url('/combo-720.avif') center 43%/cover}
+.account .user-avatar{position:relative;margin:-44px auto 16px;width:90px;border:5px solid #191f24;font-size:30px}
+.account h2,.account h3{letter-spacing:-.025em;overflow-wrap:anywhere}
+.account h2{font-size:21px;margin:0 15px 10px}
+.account .profile-edit,.order-empty a{color:#ffa42c;justify-content:center;font-size:14px}
+.account aside button{margin:0 auto;min-height:32px}
+.profile-number{margin:22px 22px 17px;border-block:1px solid #344048;padding:18px 0;text-align:left}
+.profile-number span,.order-zone{color:#a5b0bb;font-size:13px}
+.profile-number strong{margin-top:6px;font-size:17px;justify-content:space-between}
+.profile-number svg{color:#63dfb1}
+.account aside form{display:flex;flex-wrap:wrap;padding:0 20px;gap:10px}
+.account aside label{width:100%;text-align:left;font-size:13px}
+.account aside input{width:100%;padding:12px;background:#101417;border:1px solid #53616b;color:white;border-radius:10px;margin-top:6px}
+.account aside form button:first-of-type{color:#ffa42c}
+.order-tabs{border-bottom:1px solid #3a454c;gap:28px}
+.order-tabs button{padding:12px 0 17px;font-size:17px;border-bottom:3px solid transparent;margin-bottom:-1px}
+.order-tabs button[aria-pressed=true]{border-color:var(--orange);color:white}
+.order-tabs span{padding:3px 8px;border-radius:20px;background:#29333b;font-size:13px}
+.order-tabs [aria-pressed=true] span{background:#ff98001c;color:#ffac35}
+.order-zone{margin:19px 0 12px}
+.account-order{margin-bottom:14px}
+.account-order summary{display:grid;grid-template-columns:26% 1fr auto;align-items:center;gap:18px;padding:16px;cursor:pointer;list-style:none}
+.account-order summary::-webkit-details-marker{display:none}
+.account-order img{width:100%;height:108px;object-fit:cover;border-radius:12px}
+.account-order h3{font-size:18px;margin:12px 0}
+.account-meta{color:#c2cbd1;font-size:13px;flex-wrap:wrap;gap:12px}
+.account-meta span{gap:5px}
+.account-meta svg{width:15px;height:15px}
+.account-meta .state{background:#303a43;padding:5px 10px;border-radius:20px;font-size:12px;font-weight:700}
+.account-meta :is(.new,.processing){background:#49361e;color:#ffb850}
+.account-meta :is(.in_progress,.confirmed){background:#183b34;color:#7de0ba}
+.order-expand{width:18px;color:#aebbc3}
+.account-order[open] .order-expand{transform:rotate(180deg)}
+.order-info{margin:0 20px;border-top:1px solid #364149;font-size:14px;color:#d5dbe0;overflow-wrap:anywhere;line-height:1.5}
+.order-info svg{vertical-align:middle;color:#ffa42c}
+.order-empty{margin-top:24px;padding:60px 15px;text-align:center}
+.order-empty>svg{color:#ffa42c;margin-bottom:18px}
+.order-empty p{color:#bac4cc;font-size:15px;margin:10px auto 24px;line-height:1.5}
+.order-empty a{font-weight:bold}
+@media(max-width:900px){
+.account-layout{grid-template-columns:245px minmax(0,1fr);gap:20px}
+.account-order summary{grid-template-columns:1fr auto;gap:8px}
+.account-order img{grid-column:1/-1;height:auto;aspect-ratio:3.3}
+}
+@media(max-width:700px){
+.account main{padding:24px 0}
+.account header{height:64px}
+.account-back{font-size:12px;gap:4px}
+.account-title{margin-bottom:18px;flex-wrap:wrap;gap:16px}
+.account-title a{height:42px;font-size:14px}
+.account-layout{grid-template-columns:100%}
+.profile-cover{height:86px}
+.account .user-avatar{width:76px;margin:-38px auto 8px}
+.account aside{padding-bottom:12px}
+.profile-number{padding:12px 0;margin:12px 20px}
+.order-empty{padding:34px 12px}
+.order-tabs{gap:22px}
+.order-tabs button{font-size:15px}
+}

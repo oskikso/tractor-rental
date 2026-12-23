@@ -17,3 +17,9 @@
 .request-form .comment{grid-column:1/-1;overflow-wrap:anywhere}
 .request-form label,.request-form select,.request-form-wrap{min-width:0;max-width:100%}
 .request-form button:disabled{opacity:.65;cursor:wait}
+
+.user-avatar{display:grid;place-items:center;width:42px;aspect-ratio:1;border-radius:50%;font-weight:800;font-size:16px;overflow:hidden;color:#211607;background:linear-gradient(145deg,#ffcd66,#ff8a00 75%);box-shadow:inset 0 1px 1px #fff6}
+.profile-link{flex:none;border-radius:50%;transition:box-shadow .2s}
+.profile-link:hover,.profile-link:focus-visible{box-shadow:0 0 0 3px #101417,0 0 0 5px #ff9900}
+@media(max-width:1050px){.header:has(.profile-link) .phone{display:none}}
+@media(max-width:760px){.header:has(.profile-link){gap:10px;padding:0 12px}.header:has(.profile-link) .menu-toggle{margin-left:auto}.profile-link .user-avatar{width:38px}}

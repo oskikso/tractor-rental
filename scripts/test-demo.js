@@ -42,6 +42,8 @@ try {
   await check('admin/hours',409,schedule);
   await check('admin/hours',200,{...schedule,machine:'kamaz',hours:[12,16]});
   cookie='';
+  await check('account',401);
+  await check('account/name',401,{name:'Тест'});
   await check('requests',401,{});
   const {demoCode} = await check('auth/register/start',200,account);
   assert.match(demoCode,/^[0-9]{6}$/);
@@ -49,6 +51,9 @@ try {
   await check('auth/register/verify',400,{...verify,code:'000000'});
   await check('auth/register/verify',200,verify);
   await check('auth/me',200);
+  await check('account/name',400,{name:'x'.repeat(61)});
+  await check('account/name',200,{name:'  Иван   Тестов '});
+  assert.equal((await check('auth/me',200)).name,'Иван Тестов');
   const order = {service:'Трактор',address:'Тестовый адрес 1',date,time:'12:00',duration:2};
   await check('admin/data',401);
   await check('requests',400,{...order,duration:1});
@@ -74,7 +79,9 @@ try {
   await check('auth/register/verify',400,{phone:guest.phone,code});
   await check(confirm,400,{...guest,code:'000000'});
   await check(confirm,400,{...guest,code,address:'Другой адрес'});
-  await check(confirm,201,{...guest,code});
+  const guestBooking=await check(confirm,201,{...guest,code});
+  const deletion={id:guestBooking.requestId,status:'new'};
+  await check('admin/request/delete',401,deletion);
   await check(confirm,400,{...guest,code});
   await check('auth/me',401);
   await check(start,409,guest);
@@ -87,12 +94,22 @@ try {
   assert.deepEqual(available.filter(r=>r.machine==='tractor').map(r=>r.hour),[12,13,16]);
   const managerSession=cookie;
   await check('auth/login',200,account);
+  const profile=await check('account',200);
+  assert.equal(profile.phone,'+'+account.phone);
+  assert.equal(profile.name,'Иван Тестов');
+  assert.deepEqual(profile.orders.map(r=>String(r.id)),[String(booked.requestId)]);
+  assert.equal(profile.orders[0].status,'cancelled');
   const oneHour={...combo,duration:1};
   const responses=await Promise.all([oneHour,{...oneHour,service:'КамАЗ — доставка песка с карьера'}].map(body=>
     fetch(base+'requests',{method:'POST',headers:{'Content-Type':'application/json',cookie},body:JSON.stringify(body)})));
   assert.deepEqual(responses.map(r=>r.status).sort(),[201,409]);
   cookie=managerSession;
   if(responses[0].status===201) await check('admin/request',409,{id:booked.requestId,status:'confirmed'});
+  await check('admin/request/delete',409,{...deletion,status:'confirmed'});
+  await check('admin/request/delete',200,deletion);
+  await check('admin/request/delete',404,deletion);
+  const reopened=await check('availability',200);
+  assert.deepEqual(reopened.filter(r=>r.machine==='tractor' && [14,15].includes(r.hour)).map(r=>r.hour),[14,15]);
   await check('admin/logout',200,{});
   await check('admin/data',401);
 } finally {

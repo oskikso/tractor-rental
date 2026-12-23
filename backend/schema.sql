@@ -58,3 +58,25 @@ CREATE TABLE IF NOT EXISTS work_hours (
   PRIMARY KEY(machine,day,hour)
 );
 CREATE INDEX IF NOT EXISTS booked_hours ON work_hours(request_id) WHERE request_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS telegram_cards (
+  bot_id TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  message_id BIGINT NOT NULL,
+  request_id BIGINT NOT NULL REFERENCES service_requests(id) ON DELETE CASCADE,
+  displayed_status TEXT NOT NULL,
+  PRIMARY KEY(bot_id,chat_id,message_id)
+);
+CREATE INDEX IF NOT EXISTS telegram_cards_request ON telegram_cards(request_id);
+
+-- Keep Telegram cleanup jobs after the request and its cards cascade away.
+CREATE TABLE IF NOT EXISTS telegram_cleanup (
+  bot_id TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  message_id BIGINT NOT NULL,
+  PRIMARY KEY(bot_id,chat_id,message_id)
+);
+
+ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS finished_at TIMESTAMPTZ;
+ALTER TABLE service_requests ADD COLUMN IF NOT EXISTS released_hours SMALLINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(60) NOT NULL DEFAULT '';

@@ -1,4 +1,4 @@
-﻿.desk{max-width:1040px;margin:auto;padding:0 24px 60px;min-height:100vh;color:#f5f6f7}
+.desk{max-width:1040px;margin:auto;padding:0 24px 60px;min-height:100vh;color:#f5f6f7}
 .desk header{padding:18px 0;border-bottom:1px solid #394147}
 .desk header a,.desk button,.desk-tabs,.desk-machines,.desk-dates,.desk-row,.desk-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .desk-row{justify-content:space-between}
@@ -36,3 +36,5 @@
   .desk-tabs button{flex:1;gap:4px}
   .desk header a{font-size:13px}
 }
+
+.desk .delete-request{color:#ffaca6;background:#361f22;border-color:#784045}

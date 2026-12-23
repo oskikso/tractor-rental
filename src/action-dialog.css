@@ -1,0 +1,16 @@
+﻿body:has(.action-dialog[open]){overflow:hidden}
+.action-dialog{width:min(430px,calc(100% - 32px));padding:0;margin:auto;border:1px solid #424c55;border-radius:22px;background:#192025;color:#f6f8fa;box-shadow:0 24px 90px #0009}
+.action-dialog::backdrop{background:#05080bcc;backdrop-filter:blur(5px)}
+.action-body{--accent:#ff980f;--ink:#17120b;position:relative;padding:26px}
+.action-body.danger{--accent:#ff7878;--ink:#280809}
+.action-icon{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;color:var(--accent);background:color-mix(in srgb,var(--accent) 13%,transparent)}
+.action-dialog h2{margin:20px 0 10px;font-size:23px;line-height:1.2;letter-spacing:-.025em}
+.action-dialog p{font-size:15px;line-height:1.55;margin:0;color:#c3ccd3;overflow-wrap:anywhere}
+.action-dialog button{display:grid;place-items:center;border:1px solid #46525b;border-radius:12px;background:#232c33;padding:12px 18px;min-height:44px;font-size:15px;font-weight:700;color:#eef2f5;cursor:pointer}
+.action-dialog .action-close{position:absolute;top:16px;right:16px;padding:10px;background:transparent;border-color:transparent;color:#bbc6ce}
+.action-buttons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:26px}
+.action-dialog .action-accept{background:var(--accent);border-color:transparent;color:var(--ink)}
+.action-dialog button:hover{filter:brightness(1.12)}
+.action-dialog button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:450px){.action-body{padding:22px}.action-buttons button{flex:1 0 auto}}
+@media(prefers-reduced-motion:no-preference){.action-dialog[open]{animation:action-enter .16s ease-out}@keyframes action-enter{from{opacity:0;transform:translateY(8px) scale(.98)}}}

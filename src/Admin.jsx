@@ -1,3 +1,4 @@
+import {useActionDialog} from './ActionDialog.jsx';
 import React,{useEffect,useState} from 'react';
 import {CalendarDays,ClipboardList,RefreshCw,LogOut,Truck,Tractor,LockKeyhole} from 'lucide-react';
 import './admin.css';
@@ -8,7 +9,7 @@ const clock = h=>String(h).padStart(2,'0')+':00';
 const dateLabel = day=>day?.split('-').reverse().join('.');
 const machines = {tractor:'ТРАКТОР',kamaz:'КАМАЗ'};
 
-function Schedule({data,run,busy,version}) {
+function Schedule({data,run,busy,version,ask}) {
   const [machine,setMachine] = useState('tractor');
   const [date,setDate] = useState(data.today);
   const day = date || data.today;
@@ -20,9 +21,9 @@ function Schedule({data,run,busy,version}) {
   const booked = current.filter(h=>h.booking).map(h=>h.hour);
   const published = [...new Set(data.hours.filter(h=>h.machine===machine).map(h=>h.day))];
   function switchTo(fn) {
-    if (draft && !window.confirm('Отменить несохранённые изменения?')) return;
-    setDraft(null);
-    fn();
+    if (!draft) return fn();
+    ask({title:'Сбросить изменения?',description:'Выбранные часы не сохранены. При переходе изменения расписания будут потеряны.',
+      action:'Сбросить',danger:true,onAccept:()=>{setDraft(null);fn();}});
   }
   function preset(list) { setDraft([...new Set([...booked,...list])]); }
   return <section className="desk-card">
@@ -30,7 +31,7 @@ function Schedule({data,run,busy,version}) {
       <button key={m} aria-pressed={machine===m} onClick={()=>switchTo(()=>setMachine(m))}>
         {m==='tractor'?<Tractor/>:<Truck/>}{title}</button>)}</div>
     <div className="desk-row">
-      <label>Рабочая дата<input type="date" min={data.today} value={date} onChange={e=>switchTo(()=>setDate(e.target.value))}/></label>
+      <label>Рабочая дата<input type="date" min={data.today} value={date} onChange={e=>{const next=e.target.value;switchTo(()=>setDate(next));}}/></label>
       <div className="desk-row">
         <button onClick={()=>preset(hours.slice(8,18))}>08:00 – 18:00</button>
         <button onClick={()=>preset(hours)}>Весь день</button>
@@ -57,7 +58,18 @@ function Schedule({data,run,busy,version}) {
   </section>;
 }
 
-function Requests({data,run}) {
+function Requests({data,run,ask}) {
+  function changeStatus(r,status) {
+    const onAccept=()=>run('request',{id:r.id,status});
+    const options={
+      completed:['Завершить','Оставшиеся полные часы снова станут доступны для бронирования.'],
+      cancelled:['Отменить заявку','Забронированные часы освободятся. Заявка останется в истории.'],
+      spam:['Отметить как спам','Часы освободятся. Номер клиента останется без изменений.']
+    }[status];
+    if (!options) return onAccept();
+    const [action,description]=options;
+    ask({title:action+' №'+r.id+'?',description,action,danger:status!=='completed',onAccept});
+  }
   const [filter,setFilter] = useState('');
   const [query,setQuery] = useState('');
   const items = data.requests.filter(r=>(!filter || r.status===filter) &&
@@ -75,24 +87,33 @@ function Requests({data,run}) {
       <div>
         <b>№ {r.id} · {r.service}</b>
         <p>{dateLabel(r.day)} {r.time} {r.duration ? '· '+r.duration+' ч' : '· Без брони'}<br/>{r.address}</p>
+        {r.finished && <p>Завершено {r.finished} · Освобождено {r.released_hours} ч</p>}
         <a href={'tel:'+r.phone}>{r.phone}</a>
         {r.comment && <p>{r.comment}</p>}
       </div>
       <div>
-        <select aria-label={'Статус заявки '+r.id} value={r.status} onChange={e=>{
-          const status=e.target.value;
-          if (!['completed','cancelled','spam'].includes(status) || window.confirm('Изменить статус и освободить часы?'))
-            run('request',{id:r.id,status});
-        }}>{Object.entries(labels).map(([v,name])=><option key={v} value={v}>{name}</option>)}</select>
-        <button onClick={()=>{if(window.confirm((r.blocked?'Разблокировать ':'Заблокировать ')+r.phone+'?'))run('request',{id:r.id,blocked:!r.blocked});}}>
-          {r.blocked?'Разблокировать номер':'Заблокировать номер'}
-        </button>
+        {r.status==='in_progress' && <button className="primary" onClick={()=>changeStatus(r,'completed')}>Завершить сейчас</button>}
+        <select aria-label={'Статус заявки '+r.id} value={r.status} onChange={e=>changeStatus(r,e.target.value)}>
+          {Object.entries(labels).map(([v,name])=><option key={v} value={v}>{name}</option>)}
+        </select>
+        <button onClick={()=>ask({
+          title:r.blocked?'Разблокировать номер?':'Заблокировать номер?',
+          description:r.phone+(r.blocked?' снова сможет отправлять заявки.':' больше не сможет отправлять заявки.'),
+          action:r.blocked?'Разблокировать':'Заблокировать',danger:!r.blocked,
+          onAccept:()=>run('request',{id:r.id,blocked:!r.blocked})
+        })}>{r.blocked?'Разблокировать номер':'Заблокировать номер'}</button>
+        <button className="delete-request" onClick={()=>ask({
+          title:'Удалить заявку №'+r.id+'?',action:'Удалить',danger:true,
+          description:'Часы освободятся, а бот удалит карточки из Telegram. Восстановить заявку будет невозможно.',
+          onAccept:()=>run('request/delete',{id:r.id,status:r.status})
+        })}>Удалить заявку</button>
       </div>
     </article>)}
   </>;
 }
 
 export default function Admin() {
+  const [ask,dialog]=useActionDialog();
   const [data,setData] = useState(null);
   const [busy,setBusy] = useState(true);
   const [tab,setTab] = useState('schedule');
@@ -116,15 +137,37 @@ export default function Admin() {
       setData(await api('data'));
       if(!path)setVersion(v=>v+1);
       if(path==='hours')setNote('Расписание сохранено.');
+      if(path==='request/delete')setNote('Заявка №'+body.id+' удалена.');
       if(path==='request')setNote('Заявка обновлена.');
       return true;
     } catch(e){setNote(e.message);return false;}
     finally{setBusy(false);}
   }
   useEffect(()=>{run();},[]);
+  const loggedIn = !!data;
+  useEffect(()=>{
+    if (!loggedIn || busy) return;
+    let active=true, loading=false;
+    async function refresh(){
+      if(document.hidden || loading) return;
+      loading=true;
+      try {
+        const response=await fetch('/api/admin/data');
+        if(response.status===401 && active) setData(null);
+        if(!response.ok) return;
+        const latest=await response.json();
+        if(active) setData(latest);
+      } catch { /* Retry on the next tick without interrupting an edit. */ }
+      finally { loading=false; }
+    }
+    const timer=setInterval(refresh,5000);
+    window.addEventListener('focus',refresh);
+    return ()=>{active=false;clearInterval(timer);window.removeEventListener('focus',refresh);};
+  },[loggedIn,busy]);
   const schedule = tab==='schedule';
   const count = data?.requests.filter(r=>r.status==='new').length;
   return <div className="desk">
+    {data && dialog}
     <header className="desk-row"><a href="/"><Truck/> Аренда техники · Нягань</a>
       {data && <button disabled={busy} onClick={()=>run('logout',{})}><LogOut size={17}/> Выйти</button>}
     </header>
@@ -142,7 +185,7 @@ export default function Admin() {
           <button aria-pressed={!schedule} onClick={()=>{setTab('requests');run();}}><ClipboardList size={18}/> Заявки · {count}</button>
         </nav>
         <p role="status">{busy?'Обновление…':note}</p>
-        {schedule ? <Schedule version={version} data={data} busy={busy} run={run}/> : <Requests data={data} run={run}/>}
+        {schedule ? <Schedule ask={ask} version={version} data={data} busy={busy} run={run}/> : <Requests ask={ask} data={data} run={run}/>}
       </fieldset>
     </>}
   </div>;

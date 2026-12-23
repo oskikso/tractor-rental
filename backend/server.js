@@ -1,3 +1,4 @@
+import {createBot} from './telegram.js';
 import { calendar, checkHours } from './calendar.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -92,21 +93,11 @@ app.post('/api/auth/login', authLimiter, async (req,res,next)=>{
   try {
     const phone=normalizePhone(req.body?.phone), password=String(req.body?.password||'');
     if(!phone || !password) return res.status(400).json({error:'Введите номер телефона и пароль.'});
-    const user=await pool.query('SELECT id,password_hash FROM users WHERE phone_lookup=$1',[phoneIndex(phone)]);
+    const user=await pool.query('SELECT id,password_hash,display_name FROM users WHERE phone_lookup=$1',[phoneIndex(phone)]);
     const valid=user.rowCount ? await verifyPassword(password,user.rows[0].password_hash) : false;
     if(!valid) return res.status(401).json({error:'Неверный номер телефона или пароль.'});
     await createSession(user.rows[0].id,res);
-    res.json({authenticated:true});
-  } catch(error) { next(error); }
-});
-app.get('/api/auth/me', async (req,res,next)=>{
-  try {
-    const token=getCookie(req,'auth_session');
-    if(!token) return res.status(401).json({error:'Войдите в аккаунт, чтобы отправить заявку.'});
-    const tokenHash=createHash('sha256').update(token).digest('hex');
-    const session=await pool.query('SELECT user_id FROM auth_sessions WHERE token_hash=$1 AND expires_at>NOW()',[tokenHash]);
-    if(!session.rowCount) return res.status(401).json({authenticated:false});
-    res.json({authenticated:true});
+    res.json({authenticated:true,name:user.rows[0].display_name});
   } catch(error) { next(error); }
 });
 const allowedServices = new Set(['Трактор','КамАЗ — доставка песка с карьера','КамАЗ — вывоз строительного мусора','Совместная работа — трактор и КамАЗ']);
@@ -115,11 +106,28 @@ async function requireSession(req,res,next){
     const token=getCookie(req,'auth_session');
     if(!token) return res.status(401).json({error:'Войдите в аккаунт, чтобы отправить заявку.'});
     const tokenHash=createHash('sha256').update(token).digest('hex');
-    const result=await pool.query('SELECT u.id,u.phone_lookup FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()',[tokenHash]);
+    const result=await pool.query('SELECT u.id,u.phone_lookup,u.display_name,u.phone_ciphertext FROM auth_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>NOW()',[tokenHash]);
     if(!result.rowCount) return res.status(401).json({error:'Сессия истекла. Войдите снова.'});
     req.auth=result.rows[0];next();
   }catch(error){next(error)}
 }
+app.get('/api/auth/me',requireSession,(req,res)=>{
+  res.json({authenticated:true,name:req.auth.display_name});
+});
+app.get('/api/account',requireSession,async (req,res)=>{
+  const {rows}=await pool.query(`SELECT id::text AS id,service,status,desired_date::text AS day,
+    left(desired_time::text,5) AS time,duration,address,comment
+    FROM service_requests WHERE user_id=$1 ORDER BY id DESC`,[req.auth.id]);
+  res.json({name:req.auth.display_name,phone:decryptPhone(req.auth.phone_ciphertext),orders:rows});
+});
+app.post('/api/account/name',requireSession,async (req,res)=>{
+  const name=req.body?.name;
+  if (typeof name!=='string' || name.length>60 || /[\x00-\x1f]/.test(name))
+    return res.status(400).json({error:'Укажите имя до 60 символов.'});
+  const clean=name.trim().replace(/\s+/g,' ');
+  await pool.query('UPDATE users SET display_name=$1 WHERE id=$2',[clean,req.auth.id]);
+  res.json({name:clean});
+});
 const dailyLimit = Number(process.env.SMS_DAILY_LIMIT || 100);
 if (!Number.isSafeInteger(dailyLimit) || dailyLimit < 0) throw new Error('Invalid SMS_DAILY_LIMIT');
 const reject = (status, message) => { throw Object.assign(new Error(message), { publicStatus: status }); };
@@ -174,7 +182,15 @@ async function save(db, index, order, userId, encrypted) {
   return {saved:true, requestId:result.rows[0].id};
 }
 
+const bot = process.argv.includes('--telegram') ? createBot({
+  token:process.env.TELEGRAM_BOT_TOKEN,chat:process.env.TELEGRAM_CHAT_ID,pool,transaction,decryptPhone
+}) : null;
+function notifyOrder(id) {
+  if (!bot) return notify('Новая заявка №'+id);
+  return bot.order(id).catch(()=>console.warn('Telegram notification failed'));
+}
 async function notify(message) {
+  if (bot) return bot.send(message).catch(()=>console.warn('Telegram notification failed'));
   const { TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID } = process.env;
   if (local || !TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) return;
   try {
@@ -270,7 +286,7 @@ for (const purpose of ['register','guest']) {
       return {authenticated:true};
     });
     if (!result) reject(400,'Неверный код подтверждения.');
-    if (guest) void notify('Новая заявка №'+result.requestId);
+    if (guest) void notifyOrder(result.requestId);
     res.status(guest ? 201 : 200).json(result);
   });
 }
@@ -279,7 +295,7 @@ app.post('/api/requests', authLimiter, requireSession, async (req,res)=>{
   if (!req.body || req.body.website) reject(400,'Проверьте данные формы.');
   const order = details(req.body);
   const result = await transaction(db=>save(db,req.auth.phone_lookup,order,req.auth.id,null));
-  void notify('Новая заявка №'+result.requestId);
+  void notifyOrder(result.requestId);
   res.status(201).json(result);
 });
 app.post('/api/auth/logout', async (req,res,next)=>{
@@ -289,7 +305,7 @@ app.post('/api/auth/logout', async (req,res,next)=>{
     clearSessionCookie(res); res.status(204).end();
   } catch(error) { next(error); }
 });
-calendar(app,{pool,transaction,adminPassword:local ? demo.adminPassword : process.env.ADMIN_PASSWORD,getCookie,decryptPhone});
+calendar(app,{pool,transaction,bot,adminPassword:local ? demo.adminPassword : process.env.ADMIN_PASSWORD,getCookie,decryptPhone});
 app.use((error,_req,res,_next)=>{if(error.publicStatus) return res.status(error.publicStatus).json({error:error.message}); console.error('API error:',error.name);res.status(500).json({error:'Не удалось выполнить запрос. Попробуйте позже.'});});
 if (process.argv.includes('--manage')) {
   const {manage} = await import('./manage.js');
@@ -302,5 +318,5 @@ if (process.argv.includes('--manage')) {
 } else {
 const schema=await readFile(new URL('./schema.sql',import.meta.url),'utf8');
 if(local) await demo.init(schema); else await pool.query(schema);
-app.listen(port,local ? '127.0.0.1' : '0.0.0.0',()=>console.log(`Auth API listening on ${port}`));
+app.listen(port,local ? '127.0.0.1' : '0.0.0.0',()=>{console.log(`Auth API listening on ${port}`); if (bot) void bot.poll();});
 }

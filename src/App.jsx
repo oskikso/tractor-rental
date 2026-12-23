@@ -1,3 +1,4 @@
+import Avatar from './Avatar.jsx';
 import Availability from './Availability.jsx';
 import { formatPhone } from './phone.js';
 import React, { useEffect, useState } from 'react';
@@ -19,7 +20,7 @@ const features = [
   { icon: Handshake, title: 'По предварительной заявке', text: 'Согласуем детали и время работ' }
 ];
 
-function Header({ onAuth, authenticated, onLogout }) {
+function Header({ onAuth, authenticated, name }) {
   const [open, setOpen] = useState(false);
   const links = [['Главная', '#top'], ['Услуги', '#services'], ['Контакты', '#contact']];
   return (
@@ -34,13 +35,12 @@ function Header({ onAuth, authenticated, onLogout }) {
         {links.map(([name, href], index) => <a className={index === 0 ? 'active' : ''} key={name} href={href} onClick={() => setOpen(false)}>{name}</a>)}
         <span className="phone"><Phone size={17} /><span>Номер телефона не указан</span></span>
         <a className="nav-cta" href="#contact"><Send size={17} />Оставить заявку</a>
-        {authenticated
-          ? <button type="button" className="auth-button" onClick={onLogout}>Выйти</button>
-          : <>
+        {!authenticated && <>
               <button type="button" className="auth-button" onClick={() => { onAuth('login'); setOpen(false); }}><LogIn size={16} />Вход</button>
               <button type="button" className="auth-button auth-register" onClick={() => { onAuth('register'); setOpen(false); }}><UserPlus size={16} />Регистрация</button>
             </>}
       </nav>
+      {authenticated && <a className="profile-link" href="/account" aria-label="Личный кабинет" title="Личный кабинет"><Avatar name={name}/></a>}
     </header>
   );
 }
@@ -72,7 +72,7 @@ function PhoneInput({ value, onChange }) {
     title="Введите полный номер в формате +7-800-555-35-35" /></label>;
 }
 
-function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
+export function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
   const isRegister = mode === 'register';
   const [step, setStep] = useState('details');
   const [phone, setPhone] = useState('');
@@ -134,7 +134,7 @@ function AuthModal({ mode, onClose, onChangeMode, onAuthenticated }) {
         return;
       }
       if (!result.authenticated) throw new Error('Не удалось подтвердить вход.');
-      onAuthenticated();
+      onAuthenticated(result);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -374,17 +374,21 @@ function Footer() {
 
 export default function App() {
   const [authMode, setAuthMode] = useState(null);
-  const [authenticated, setAuthenticated] = useState(false);
-  useEffect(() => { fetch('/api/auth/me', { credentials: 'same-origin' }).then(response => setAuthenticated(response.ok)).catch(() => setAuthenticated(false)); }, []);
-  async function logout() {
-    const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => null);
-    if (response?.status !== 204) return window.alert('Не удалось выйти. Попробуйте ещё раз.');
-    setAuthenticated(false);
-  }
+  const [profile,setProfile] = useState(null);
+  const authenticated=!!profile;
+  useEffect(()=>{
+    const controller=new AbortController();
+    function refresh(){
+      fetch('/api/auth/me',{signal:controller.signal}).then(r=>r.ok?r.json():null).then(setProfile).catch(()=>{});
+    }
+    refresh();
+    window.addEventListener('pageshow',refresh);
+    return ()=>{controller.abort();window.removeEventListener('pageshow',refresh);};
+  },[]);
   return <>
-    <Header onAuth={setAuthMode} authenticated={authenticated} onLogout={logout} />
-    <main><Hero /><Advantages /><Services /><RequestBar /><RequestForm key={String(authenticated)} onExpired={() => { setAuthenticated(false); setAuthMode('login'); }} authenticated={authenticated} onAuth={setAuthMode} /></main>
+    <Header onAuth={setAuthMode} authenticated={authenticated} name={profile?.name} />
+    <main><Hero /><Advantages /><Services /><RequestBar /><RequestForm key={String(authenticated)} onExpired={() => { setProfile(null); setAuthMode('login'); }} authenticated={authenticated} onAuth={setAuthMode} /></main>
     <Footer />
-    {authMode && <AuthModal key={authMode} mode={authMode} onClose={() => setAuthMode(null)} onChangeMode={setAuthMode} onAuthenticated={() => { setAuthenticated(true); setAuthMode(null); }} />}
+    {authMode && <AuthModal key={authMode} mode={authMode} onClose={() => setAuthMode(null)} onChangeMode={setAuthMode} onAuthenticated={result => { setProfile(result); setAuthMode(null); }} />}
   </>;
 }

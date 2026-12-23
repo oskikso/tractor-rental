@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 const clock = h => String(h).padStart(2,'0')+':00';
 export default function Availability({service,paused}) {
@@ -19,7 +19,7 @@ export default function Availability({service,paused}) {
       } catch { if (active) setFailed(true); }
     }
     refresh();
-    const timer = setInterval(refresh,20000);
+    const timer = setInterval(refresh,5000);
     window.addEventListener('focus',refresh);
     return ()=>{ active=false; clearInterval(timer); window.removeEventListener('focus',refresh); };
   },[service,paused]);
